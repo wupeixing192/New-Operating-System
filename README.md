@@ -162,13 +162,63 @@ The project uses hierarchical key management:
 
 - **根密钥**：离线保存，绝不入库。根公钥固化在 ROM 中，作为信任链绝对起点。  
 - **Root key**: Stored offline, never committed to repository. Root public key is fused in ROM as the absolute starting point of trust.
-- **发布密钥**：用于签名内核和系统更新。当前发布公钥位于 `key/release-pubkey.der`，证书 `release.crt` 由根私钥签名，用于验证发布公钥合法性。  
+- **发布密钥**：用于签名内核和系统更新。当前发布公钥位于 `key/release-pubkey.der`，证书 `release.crt` 由根私钥签名，用于验证发布公钥合法性。
 - **Release key**: Used to sign the kernel and system updates. The release public key is located at `key/release-pubkey.der`; certificate `release.crt` is signed by the root private key to validate the release public key.
-- **用户密钥**：待实现，将用于用户身份认证和数据加密。  
+- **用户密钥**：待实现，将用于用户身份认证和数据加密。
 - **User keys**: To be implemented, will be used for user authentication and data encryption.
 
 **注意**：仓库中不包含任何私钥。所有私钥必须由项目所有者离线保管。  
 **Note**: No private keys are included in the repository. All private keys must be kept offline by the project owner.
+
+---
+
+## 安全模型：零信任与失效安全 (Zero Trust & Fail-Safe)
+
+本系统的安全绝不依赖于任何单一密钥（包括创始根密钥）的绝对安全。我们假设一切密钥随时会被物理攻破。因此，系统通过“时间锁 + 透明度日志 + 硬分叉机制”建立失效安全（Fail-Safe）体系。即使根密钥被窃取，攻击者也无法造成不可逆的破坏，系统将以近乎“0 级损坏”的状态在废墟中重铸信任锚。
+
+The security of this system does not rely on the absolute safety of any single key (including the genesis root key). We assume all keys can be physically compromised at any time. Therefore, the system establishes a **Fail-Safe** architecture based on a "Time-Lock + Transparency Log + Hard Fork" mechanism. Even if the root key is stolen, an attacker cannot cause irreversible damage, and the system will reforge its trust anchor from the ruins with near "Level-0 damage".
+
+### 三大支柱-Three pillars
+
+#### 1. 时间锁 (Time-Lock)
+
+所有涉及信任根的高危操作（如签发新内核、下发高危驱动）不会立即生效。必须经过强制的“时间锁”周期（如 24 小时），在此期间系统向用户广播预警，留下干预与阻断的窗口。
+
+V1 工程妥协：x86 的 TPM 往往半闭源，早期裸机测试甚至无此模块。V1 阶段采用“物理离线签名 + U盘硬件校验”来强制执行延迟，替代 TPM 依赖。
+
+All high-risk operations involving the root of trust (e.g., signing a new kernel) do not take effect immediately. A mandatory "Time-Lock" period (e.g., 24 hours) is enforced, during which the system broadcasts warnings to the user, leaving a window for intervention and blocking.
+
+V1 Engineering Compromise: x86 TPMs are often semi-closed and may not exist in early bare-metal testing. In V1, we fallback to "Offline Physical Signatures + USB Hardware Token verification" to enforce the delay, replacing the TPM dependency.
+
+#### 2. 透明度日志 (Transparency Log)
+
+所有根密钥操作记录必须追加写入可验证日志，任何篡改都会导致 Hash 校验失败。
+
+V1 工程妥协：全网 Merkle 树极度耗费存储空间。V1 阶段在键值存储中预留一个专门的系统级 `ObjectToken`，仅存放简单的链式哈希（Hash Chain）。
+
+All root key operations must be appended to a verifiable log; any tampering will cause a Hash verification failure.
+
+V1 Engineering Compromise: A full global Merkle tree is space-prohibitive for early KV storage. In V1, we reserve a system-level `ObjectToken` in the KV store to maintain a simple Hash Chain instead.
+
+#### 3. 硬分叉机制 (Hard Fork)
+
+当探测到信任链被污染，系统拒绝启动被污染镜像，丢弃所有 Ring 3 服务，在极简的 Recovery 状态下重铸信任。
+
+V1 工程妥协：单机离线环境无法实现网络锚定。V1 阶段设计“物理熔断”降级方案：一旦检出内核签名被篡改，直接死锁硬件（拒绝启动），连 Recovery 恢复模式都不提供，防止攻击者利用恢复接口。
+
+If the trust chain is detected as polluted, the system refuses to boot the compromised image, discards all Ring 3 services, and reforges trust in a minimal Recovery state.
+
+V1 Engineering Compromise: Network anchoring is impossible in offline environments. In V1, we implement a "Physical Lockdown" degradation: if kernel signature tampering is detected, the hardware physically deadlocks (refuses to boot). No Recovery mode is provided in V1, preventing attackers from exploiting recovery interfaces.
+
+### 硬件级物理兜底-Hardware-level physical guarantee
+
+纯软件算法在绝对的物理接触面前是无力的。本体系依赖：全内存加密（对抗冷启动与侧信道）、物理防拆检测（机箱被开即熔断）、以及 eFuse 熔丝。
+
+Software alone is powerless against physical attacks. This architecture relies on: Full Memory Encryption (anti-cold-boot and side-channel), Chassis Intrusion Detection (bricking on open), and eFuse.
+
+> “我们不追求不被攻破。我们追求的是：任何程度的攻破，都无法形成不可逆的极权垄断。即使最坏的情况发生，系统依然能在废墟中以最小代价重铸信任。”
+>
+> "We do not seek to be unbreakable. We seek to ensure that no breach can ever form an irreversible monopoly. Even in the worst-case scenario, the system can reforge trust from the ruins at minimal cost."
 
 ---
 
